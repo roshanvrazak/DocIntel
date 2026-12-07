@@ -1,5 +1,16 @@
 import os
 
+import litellm
+
+# The agents call the SDK with provider-prefixed model names (e.g.
+# "gemini/gemini-1.5-pro"). Left alone, the SDK would call Google Gemini
+# directly instead of the configured LiteLLM proxy. Alias those names through
+# the `litellm_proxy` provider so every LLM call goes to LITELLM_PROXY_URL.
+litellm.model_alias_map = {
+    f"gemini/gemini-1.5-{tier}": f"litellm_proxy/gemini/gemini-1.5-{tier}"
+    for tier in ("pro", "flash")
+}
+
 # --- Ingestion ---
 CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "1000"))
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "200"))

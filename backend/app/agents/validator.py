@@ -18,7 +18,7 @@ async def _score_with_llm(system_prompt: str, user_content: str) -> float:
         api_base=LITELLM_PROXY_URL,
         api_key=LITELLM_API_KEY,
         temperature=0.0,
-        max_tokens=10,
+        max_tokens=512,
     )
     score_text = response.choices[0].message.content.strip()
     match = re.search(r"(\d+(\.\d+)?)", score_text)

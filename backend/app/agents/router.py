@@ -38,7 +38,7 @@ async def router_node(state: DocIntelState) -> DocIntelState:
                 {"role": "user", "content": query},
             ],
             temperature=0,
-            max_tokens=10,
+            max_tokens=512,
             api_base=LITELLM_PROXY_URL,
             api_key=LITELLM_API_KEY,
         )

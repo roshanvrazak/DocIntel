@@ -20,7 +20,9 @@ def parse_pdf(file_path: str) -> List[Dict[str, any]]:
         for page_num in range(len(doc)):
             try:
                 page = doc.load_page(page_num)
-                text = page.get_text()
+                # PostgreSQL text columns reject NUL bytes, and some PDFs embed
+                # them in extracted text. Strip them before chunking/persisting.
+                text = page.get_text().replace("\x00", "")
                 pages_content.append({
                     "page_number": page_num + 1,
                     "content": text
