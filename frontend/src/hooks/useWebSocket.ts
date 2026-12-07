@@ -1,89 +1,83 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ProgressUpdate } from '../types';
 
 const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000/ws/progress';
 
-export interface ProgressUpdate {
-  doc_id: string;
-  status: string;
-  progress: number;
-}
-
-export const useWebSocket = (docIds: string[]) => {
+/**
+ * Live ingestion updates for the documents that are still in flight.
+ * The caller keeps the list small (the backend allows 5 sockets per client).
+ */
+export function useWebSocket(docIds: string[]): Record<string, ProgressUpdate> {
   const [updates, setUpdates] = useState<Record<string, ProgressUpdate>>({});
-  const socketsRef = useRef<Record<string, WebSocket>>({});
-  const docIdsRef = useRef<string[]>(docIds);
+  const sockets = useRef(new Map<string, WebSocket>());
+  const timers = useRef(new Set<number>());
+  const idsRef = useRef<string[]>([]);
+  const mounted = useRef(true);
+  const key = docIds.join('|');
+  // IDs are opaque and never contain '|'; memoising on the joined key keeps a
+  // re-render with a fresh array from tearing down live sockets.
+  const ids = useMemo(() => (key ? key.split('|') : []), [key]);
 
-  // Keep docIdsRef up to date
+  idsRef.current = ids;
+
   useEffect(() => {
-    docIdsRef.current = docIds;
-  }, [docIds]);
+    const active = new Set(ids);
 
-  useEffect(() => {
-    const currentDocIds = new Set(docIds);
-    const activeDocIds = new Set(Object.keys(socketsRef.current));
-
-    // 1. Close sockets for docIds that are no longer in the list
-    activeDocIds.forEach((docId) => {
-      if (!currentDocIds.has(docId)) {
-        console.log(`Closing WS for ${docId}`);
-        if (socketsRef.current[docId]) {
-          socketsRef.current[docId].close();
-          delete socketsRef.current[docId];
-        }
-      }
-    });
-
-    // 2. Open sockets for new docIds
-    docIds.forEach((docId) => {
-      if (!socketsRef.current[docId]) {
-        const connect = () => {
-          // If the docId was removed while we were trying to connect, don't proceed
-          if (!new Set(docIdsRef.current).has(docId)) return;
-
-          console.log(`Connecting to WS for ${docId}`);
-          const url = `${WS_BASE_URL}/${docId}`;
-          const socket = new WebSocket(url);
-
-          socket.onmessage = (event) => {
-            try {
-              const data = JSON.parse(event.data) as ProgressUpdate;
-              setUpdates((prev) => ({
-                ...prev,
-                [docId]: data,
-              }));
-            } catch (err) {
-              console.error(`Failed to parse WebSocket message for ${docId}`, err);
-            }
-          };
-
-          socket.onopen = () => console.log(`Connected to WS for ${docId}`);
-          socket.onerror = (err) => console.error(`WS error for ${docId}`, err);
-          
-          socket.onclose = () => {
-            console.log(`WS closed for ${docId}`);
-            // Simple retry logic if it's still in the list and wasn't closed by us
-            if (socketsRef.current[docId] === socket && new Set(docIdsRef.current).has(docId)) {
-               setTimeout(connect, 3000);
-            }
-          };
-
-          socketsRef.current[docId] = socket;
-        };
-
-        connect();
-      }
-    });
-  }, [docIds]);
-
-  // Full cleanup on unmount
-  useEffect(() => {
-    return () => {
-      Object.values(socketsRef.current).forEach((socket) => {
+    sockets.current.forEach((socket, id) => {
+      if (!active.has(id)) {
+        socket.onclose = null;
         socket.close();
-      });
-      socketsRef.current = {};
+        sockets.current.delete(id);
+      }
+    });
+    setUpdates((previous) =>
+      Object.fromEntries(Object.entries(previous).filter(([id]) => active.has(id))),
+    );
+
+    ids.forEach((id) => {
+      if (sockets.current.has(id)) return;
+
+      const connect = () => {
+        if (!mounted.current || !idsRef.current.includes(id)) return;
+        const socket = new WebSocket(`${WS_BASE_URL}/${id}`);
+        sockets.current.set(id, socket);
+
+        socket.onmessage = (event) => {
+          try {
+            const update = JSON.parse(event.data) as ProgressUpdate;
+            setUpdates((previous) => ({ ...previous, [id]: update }));
+          } catch {
+            // Ignore malformed progress messages; polling is the fallback.
+          }
+        };
+        socket.onclose = () => {
+          if (sockets.current.get(id) === socket) sockets.current.delete(id);
+          if (mounted.current && idsRef.current.includes(id)) {
+            const timer = window.setTimeout(() => {
+              timers.current.delete(timer);
+              connect();
+            }, 3000);
+            timers.current.add(timer);
+          }
+        };
+      };
+
+      connect();
+    });
+  }, [ids]);
+
+  useEffect(() => {
+    const pendingTimers = timers.current;
+    const openSockets = sockets.current;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      pendingTimers.forEach((timer) => window.clearTimeout(timer));
+      pendingTimers.clear();
+      openSockets.forEach((socket) => { socket.onclose = null; socket.close(); });
+      openSockets.clear();
     };
   }, []);
 
   return updates;
-};
+}

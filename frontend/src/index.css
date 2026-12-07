@@ -3,15 +3,29 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  html,
+  body,
+  #root {
+    height: 100%;
   }
-  
+
+  :root {
+    font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    @apply bg-canvas text-slate-900 antialiased;
     margin: 0;
     min-width: 320px;
-    min-height: 100vh;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-500 ring-offset-2 ring-offset-white;
+  }
+
+  /* Keep long table-like answers readable inside the chat column. */
+  .prose table {
+    @apply w-full table-auto text-xs;
   }
 }
 
@@ -23,6 +37,6 @@
     background: transparent;
   }
   .custom-scrollbar::-webkit-scrollbar-thumb {
-    @apply bg-slate-200 rounded-full hover:bg-slate-300 transition-colors;
+    @apply rounded-full bg-slate-200 transition-colors hover:bg-slate-300;
   }
 }

@@ -1,28 +1,47 @@
 import axios from 'axios';
+import type { DocRecord, HealthResponse } from '../types';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
-export const apiClient = axios.create({
-  baseURL: API_BASE_URL,
-  headers: {
-    'Content-Type': 'application/json',
-  },
-});
+const http = axios.create({ baseURL: API_BASE_URL });
 
-// Helper for multipart/form-data (file uploads)
-export const uploadClient = axios.create({
-  baseURL: API_BASE_URL,
-  headers: {
-    'Content-Type': 'multipart/form-data',
-  },
-});
+export interface DocumentsResponse {
+  documents: DocRecord[];
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+}
 
-// Document management helpers
 export const documentsApi = {
-  list: (page = 1, limit = 20) =>
-    apiClient.get(`/api/documents?page=${page}&limit=${limit}`),
-  delete: (id: string) =>
-    apiClient.delete(`/api/documents/${id}`),
-  reprocess: (id: string) =>
-    apiClient.post(`/api/documents/${id}/reprocess`),
+  list: async (page = 1, limit = 100): Promise<DocumentsResponse> =>
+    (await http.get<DocumentsResponse>('/api/documents', { params: { page, limit } })).data,
+
+  upload: async (file: File): Promise<DocRecord> => {
+    const form = new FormData();
+    form.append('file', file);
+    return (await http.post<DocRecord>('/api/upload', form)).data;
+  },
+
+  remove: (id: string) => http.delete(`/api/documents/${id}`),
+  reprocess: (id: string) => http.post(`/api/documents/${id}/reprocess`),
 };
+
+export const healthApi = {
+  check: async (): Promise<HealthResponse> =>
+    (await http.get<HealthResponse>('/health')).data,
+};
+
+/** Turn an API failure into something a user can act on. */
+export function errorMessage(error: unknown, fallback = 'Something went wrong.'): string {
+  if (axios.isAxiosError(error)) {
+    const detail: unknown = error.response?.data?.detail;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) {
+      return detail.map((item) => (typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item))).join('; ');
+    }
+    if (error.response?.status === 429) return 'Too many requests. Please wait a moment and try again.';
+    if (!error.response) return `Cannot reach the backend at ${API_BASE_URL}.`;
+  }
+  return error instanceof Error ? error.message : fallback;
+}
