@@ -116,6 +116,8 @@ export function DocumentRail({
           onDragLeave={() => setDragging(false)}
           onDrop={(event) => {
             event.preventDefault();
+            // The page also accepts drops anywhere; handle it once, here.
+            event.stopPropagation();
             setDragging(false);
             const files = Array.from(event.dataTransfer.files);
             if (files.length) onUpload(files);

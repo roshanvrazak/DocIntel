@@ -77,7 +77,7 @@ test('an empty library offers a clear starting point', async ({ page }) => {
   await mockLibrary(page, []);
   await page.goto('/');
 
-  await expect(page.getByText('Add a PDF to get started')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Add a PDF to get started' })).toBeVisible();
   await expect(page.getByTestId('upload-dropzone')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
 });

@@ -22,14 +22,18 @@ const readyDoc: LibraryDoc = {
   id: 'doc-1', filename: 'alpha.pdf', status: 'ready', created_at: '2026-01-01T00:00:00Z',
 };
 
-async function mockApi(page: Page, initial: LibraryDoc[] = []) {
+async function mockApi(page: Page, initial: LibraryDoc[] = [], onUpload?: () => void) {
   const documents = [...initial];
   await page.route('**/api/documents*', (route) => route.fulfill({
     json: { documents, total: documents.length, page: 1, limit: 100, pages: 1 },
   }));
   await page.route('**/api/upload', (route) => {
+    onUpload?.();
+    const requested = route.request().postData() ?? '';
     const uploaded: LibraryDoc = {
-      id: 'doc-2', filename: 'docintel-e2e-test.pdf', status: 'ready',
+      id: `doc-${documents.length + 2}`,
+      filename: requested.includes('dropped.pdf') ? 'dropped.pdf' : 'docintel-e2e-test.pdf',
+      status: 'ready',
       created_at: new Date().toISOString(),
     };
     documents.push(uploaded);
@@ -69,6 +73,27 @@ test('adding a PDF shows it in the library and selects it once ready', async ({ 
   await expect(row.getByTestId('file-status-badge')).toHaveText('Ready');
   await expect(row.getByRole('checkbox')).toBeChecked();
   await expect(page.getByTestId('selected-count')).toHaveText('1 selected');
+});
+
+test('dropping a PDF uploads it once, wherever it is dropped', async ({ page }) => {
+  let uploads = 0;
+  await mockApi(page, [], () => { uploads += 1; });
+  await page.goto('/');
+
+  const drop = (selector: string) => page.evaluate((target) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['%PDF-1.4'], 'dropped.pdf', { type: 'application/pdf' }));
+    document.querySelector(target)?.dispatchEvent(new DragEvent('drop', {
+      bubbles: true, cancelable: true, dataTransfer: transfer,
+    }));
+  }, selector);
+
+  await drop('#root > div');
+  await expect(page.getByTestId('document-row').filter({ hasText: 'dropped.pdf' })).toBeVisible();
+
+  // The rail drop target must not also trigger the page-level handler.
+  await drop('[data-testid="upload-dropzone"]');
+  await expect.poll(() => uploads).toBe(2);
 });
 
 test('ready documents can be selected all at once and cleared', async ({ page }) => {

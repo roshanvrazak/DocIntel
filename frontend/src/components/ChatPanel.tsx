@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChevronDown, Cpu, RotateCw, Send, Square, Trash2, User } from 'lucide-react';
@@ -51,6 +51,15 @@ export function ChatPanel({
   const definition = modeById(mode);
   const primary = MODES.filter((item) => !item.overflow);
   const overflow = MODES.filter((item) => item.overflow);
+
+  useEffect(() => {
+    if (!isGenerating) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onStop();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isGenerating, onStop]);
 
   const needsMoreDocs = selectedDocs.length < definition.minDocs;
   const hasPrompt = mode === 'qa' ? input.trim().length > 0 : true;
@@ -243,7 +252,6 @@ export function ChatPanel({
                 event.preventDefault();
                 submit();
               }
-              if (event.key === 'Escape' && isGenerating) onStop();
             }}
             placeholder={mode === 'qa' ? 'Ask a question about the selected documents…' : 'Optional: add instructions, or press Enter to run'}
             aria-label="Message"
