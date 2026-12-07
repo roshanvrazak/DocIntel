@@ -17,6 +17,7 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    include: ['src/**/*.{test,spec}.{ts,tsx}'],
     environment: 'jsdom',
     setupFiles: ['./src/setupTests.ts'],
     typecheck: { tsconfig: './tsconfig.test.json' },

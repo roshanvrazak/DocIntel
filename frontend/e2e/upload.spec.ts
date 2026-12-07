@@ -1,95 +1,113 @@
-import { test, expect, Page } from '@playwright/test';
-import path from 'path';
+import { expect, test, type Page } from '@playwright/test';
 import fs from 'fs';
+import path from 'path';
 
 /**
- * Upload flow E2E tests.
- *
- * These tests exercise the full PDF upload pipeline:
- *   1. User drops / selects a PDF
- *   2. Upload request goes to backend
- *   3. WebSocket progress updates are received
- *   4. Status badge transitions: uploading → processing → ready
- *
- * A minimal valid PDF is created in-memory and written to a temp file
- * so no real fixture PDF is needed in the repo.
+ * Library E2E tests with a mocked API. They cover adding a PDF, live status
+ * badges, the filename filter, and the rail footer — without needing the
+ * ingest workers to be running.
  */
 
 const TEMP_PDF_PATH = path.join('/tmp', 'docintel-e2e-test.pdf');
 
+interface LibraryDoc {
+  id: string;
+  filename: string;
+  status: string;
+  created_at: string;
+  error?: string;
+}
+
+const readyDoc: LibraryDoc = {
+  id: 'doc-1', filename: 'alpha.pdf', status: 'ready', created_at: '2026-01-01T00:00:00Z',
+};
+
+async function mockApi(page: Page, initial: LibraryDoc[] = []) {
+  const documents = [...initial];
+  await page.route('**/api/documents*', (route) => route.fulfill({
+    json: { documents, total: documents.length, page: 1, limit: 100, pages: 1 },
+  }));
+  await page.route('**/api/upload', (route) => {
+    const uploaded: LibraryDoc = {
+      id: 'doc-2', filename: 'docintel-e2e-test.pdf', status: 'ready',
+      created_at: new Date().toISOString(),
+    };
+    documents.push(uploaded);
+    return route.fulfill({ json: uploaded });
+  });
+  await page.route('**/health', (route) => route.fulfill({
+    json: { status: 'ok', database: 'ok', redis: 'ok' },
+  }));
+}
+
 test.beforeAll(() => {
-  // Write a minimal valid PDF to disk for upload tests
   const minimalPdf = Buffer.from(
     '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n' +
     '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n' +
     '3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R>>endobj\n' +
     'xref\n0 4\n0000000000 65535 f\n' +
-    'trailer<</Size 4/Root 1 0 R>>\nstartxref\n9\n%%EOF'
+    'trailer<</Size 4/Root 1 0 R>>\nstartxref\n9\n%%EOF',
   );
   fs.writeFileSync(TEMP_PDF_PATH, minimalPdf);
 });
 
-test.afterAll(() => {
-  fs.rmSync(TEMP_PDF_PATH, { force: true });
+test.afterAll(() => fs.rmSync(TEMP_PDF_PATH, { force: true }));
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.clear());
 });
 
-
-// ---------------------------------------------------------------------------
-// App loads
-// ---------------------------------------------------------------------------
-
-test('app title is visible on load', async ({ page }: { page: Page }) => {
+test('adding a PDF shows it in the library and selects it once ready', async ({ page }) => {
+  await mockApi(page);
   await page.goto('/');
-  await expect(page.locator('h1', { hasText: 'DocIntel' })).toBeVisible();
+
+  await expect(page.getByTestId('upload-dropzone')).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles(TEMP_PDF_PATH);
+
+  const row = page.getByTestId('document-row').filter({ hasText: 'docintel-e2e-test.pdf' });
+  await expect(row).toBeVisible();
+  await expect(row.getByTestId('file-status-badge')).toHaveText('Ready');
+  await expect(row.getByRole('checkbox')).toBeChecked();
+  await expect(page.getByTestId('selected-count')).toHaveText('1 selected');
 });
 
-test('main sections are present', async ({ page }: { page: Page }) => {
+test('ready documents can be selected all at once and cleared', async ({ page }) => {
+  await mockApi(page, [readyDoc, { ...readyDoc, id: 'doc-3', filename: 'beta.pdf' }]);
   await page.goto('/');
-  await expect(page.getByText('Ingestion')).toBeVisible();
-  await expect(page.getByText('Agent Actions')).toBeVisible();
-  await expect(page.getByText('Intelligence')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await expect(page.getByTestId('selected-count')).toHaveText('2 selected');
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(page.getByTestId('selected-count')).toHaveText('0 selected');
 });
 
-
-// ---------------------------------------------------------------------------
-// Upload zone
-// ---------------------------------------------------------------------------
-
-test('upload zone is visible and accepts PDF files', async ({ page }: { page: Page }) => {
+test('the filename filter narrows the library', async ({ page }) => {
+  await mockApi(page, [readyDoc, { ...readyDoc, id: 'doc-3', filename: 'beta.pdf' }]);
   await page.goto('/');
 
-  // The file input rendered by react-dropzone
-  const fileInput = page.locator('input[type="file"]').first();
-  await expect(fileInput).toBeAttached();
-
-  await fileInput.setInputFiles(TEMP_PDF_PATH);
-
-  // Filename should appear in the upload list
-  await expect(page.getByText('docintel-e2e-test.pdf')).toBeVisible({ timeout: 5000 });
+  await page.getByLabel('Filter documents').fill('beta');
+  await expect(page.getByTestId('document-row')).toHaveCount(1);
+  await expect(page.getByText('beta.pdf')).toBeVisible();
+  await expect(page.getByText('alpha.pdf')).toHaveCount(0);
 });
 
-test('file counter increments when file is added', async ({ page }: { page: Page }) => {
+test('failures are labelled honestly instead of spinning', async ({ page }) => {
+  await mockApi(page, [{
+    ...readyDoc, id: 'doc-4', filename: 'broken.pdf', status: 'error: bad xref', error: 'bad xref',
+  }]);
   await page.goto('/');
 
-  // Initially "0 Files"
-  await expect(page.getByText(/0 Files/i)).toBeVisible();
-
-  const fileInput = page.locator('input[type="file"]').first();
-  await fileInput.setInputFiles(TEMP_PDF_PATH);
-
-  await expect(page.getByText(/1 Files?/i)).toBeVisible({ timeout: 5000 });
+  const row = page.getByTestId('document-row').filter({ hasText: 'broken.pdf' });
+  await expect(row.getByTestId('file-status-badge')).toHaveText('bad xref');
+  await expect(row.getByRole('checkbox')).toBeDisabled();
 });
 
-test('upload status badge transitions from uploading to a terminal state', async ({ page }: { page: Page }) => {
+test('the rail footer shows real health and links to Phoenix', async ({ page }) => {
+  await mockApi(page);
   await page.goto('/');
 
-  const fileInput = page.locator('input[type="file"]').first();
-  await fileInput.setInputFiles(TEMP_PDF_PATH);
-
-  // Badge appears — may be "uploading", "processing", "ready", or "error"
-  const statusBadge = page.locator('[data-testid="file-status-badge"]').first();
-  // If backend is live we'll get a real status; if not, uploading/error is acceptable
-  await expect(statusBadge).toBeVisible({ timeout: 10000 });
-  const text = await statusBadge.textContent();
-  expect(['uploading', 'processing', 'ready', 'error']).toContain(text?.toLowerCase().trim());
+  await expect(page.getByText('System healthy')).toBeVisible();
+  const phoenix = page.getByRole('link', { name: /Phoenix/ });
+  await expect(phoenix).toHaveAttribute('href', 'http://localhost:6006');
+  await expect(phoenix).toHaveAttribute('target', '_blank');
 });

@@ -1,134 +1,153 @@
-import { test, expect, Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 /**
- * Chat flow E2E tests.
+ * Workspace E2E tests.
  *
- * These tests exercise the Intelligence panel:
- *   - Chat input is visible
- *   - Selecting an action updates the UI
- *   - Submitting a query triggers a streaming response (backend must be live)
- *   - Citations block appears after response completes
- *
- * When the backend is unavailable, these tests validate UI-level behaviour
- * (input validation, send button state) rather than the network round-trip.
+ * The API is mocked here: these tests verify the UI workflow (selection,
+ * modes, streaming, sources and errors) without depending on a live LLM.
  */
 
+const READY_DOC = {
+  id: 'doc-1',
+  filename: 'alpha.pdf',
+  status: 'ready',
+  created_at: '2026-01-01T00:00:00Z',
+};
 
-// ---------------------------------------------------------------------------
-// Chat panel structure
-// ---------------------------------------------------------------------------
+type LibraryDoc = typeof READY_DOC;
 
-test('chat panel renders with a textarea and send button', async ({ page }: { page: Page }) => {
-  await page.goto('/');
-  await expect(page.locator('textarea')).toBeVisible();
-  // Send button — look for the submit element in the chat form
-  const sendButton = page.locator('button[type="submit"], button[aria-label*="Send"], button[aria-label*="send"]').first();
-  await expect(sendButton).toBeVisible();
+async function mockLibrary(page: Page, documents: LibraryDoc[] = [READY_DOC]) {
+  await page.route('**/api/documents*', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        json: { documents, total: documents.length, page: 1, limit: 100, pages: 1 },
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route('**/health', (route) => route.fulfill({
+    json: { status: 'ok', database: 'ok', redis: 'ok' },
+  }));
+}
+
+function mockChat(page: Page, body: string, status = 200) {
+  return page.route('**/api/chat', (route) => route.fulfill({
+    status,
+    headers: { 'content-type': 'text/plain' },
+    body,
+  }));
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.clear());
 });
 
-test('send button is disabled when query is empty', async ({ page }: { page: Page }) => {
-  await page.goto('/');
-  const sendButton = page.locator('button[type="submit"], button[aria-label*="send" i]').first();
-  await expect(sendButton).toBeDisabled();
-});
-
-test('send button enables when query is typed', async ({ page }: { page: Page }) => {
-  await page.goto('/');
-  const textarea = page.locator('textarea').first();
-  await textarea.fill('What are the key findings?');
-
-  const sendButton = page.locator('button[type="submit"], button[aria-label*="send" i]').first();
-  await expect(sendButton).toBeEnabled();
-});
-
-
-// ---------------------------------------------------------------------------
-// Action panel interaction
-// ---------------------------------------------------------------------------
-
-test('action panel displays all agent types', async ({ page }: { page: Page }) => {
-  await page.goto('/');
-  await expect(page.getByText(/summarize/i)).toBeVisible();
-  await expect(page.getByText(/compare/i)).toBeVisible();
-  await expect(page.getByText(/q&a/i)).toBeVisible();
-  await expect(page.getByText(/extract/i)).toBeVisible();
-});
-
-test('clicking an action selects it', async ({ page }: { page: Page }) => {
+test('the workspace shows the library rail and the chat composer', async ({ page }) => {
+  await mockLibrary(page);
   await page.goto('/');
 
-  // Find and click the "Summarize" action button
-  const summarizeBtn = page.getByRole('button', { name: /summarize/i });
-  if (await summarizeBtn.count() > 0) {
-    await summarizeBtn.click();
-    // The button should now have an active/selected visual state
-    // We check for aria-pressed or a class change depending on implementation
-    const classes = await summarizeBtn.getAttribute('class') ?? '';
-    // Active actions typically gain a blue/highlighted class
-    expect(classes).toMatch(/blue|active|selected|ring/i);
+  await expect(page.getByRole('heading', { name: 'DocIntel' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Agent workspace' })).toBeVisible();
+  await expect(page.getByTestId('document-library')).toBeVisible();
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ask' })).toHaveAttribute('aria-pressed', 'true');
+  for (const mode of ['Summarize', 'Compare', 'Extract', 'More']) {
+    await expect(page.getByRole('button', { name: mode })).toBeVisible();
   }
 });
 
-
-// ---------------------------------------------------------------------------
-// Message flow (requires live backend)
-// ---------------------------------------------------------------------------
-
-test('submitting a query shows a loading indicator', async ({ page }: { page: Page }) => {
+test('sending is blocked until a document is selected and a question is typed', async ({ page }) => {
+  await mockLibrary(page);
   await page.goto('/');
 
-  const textarea = page.locator('textarea').first();
-  await textarea.fill('Summarise the document.');
+  const send = page.getByRole('button', { name: 'Send message' });
+  await expect(send).toBeDisabled();
+  await expect(page.getByText('Ask needs 1 selected document.')).toBeVisible();
 
-  const sendButton = page.locator('button[type="submit"], button[aria-label*="send" i]').first();
-  await sendButton.click();
+  await page.getByLabel('Select alpha.pdf').check();
+  await expect(send).toBeDisabled();
+  await expect(page.getByText('Type a question to ask.')).toBeVisible();
 
-  // Either a loading spinner or the start of streamed text should appear
-  const loadingOrResponse = page.locator('.animate-spin, [data-testid="chat-response"], [class*="response"]').first();
-  await expect(loadingOrResponse).toBeVisible({ timeout: 8000 }).catch(() => {
-    // Backend may not be available in CI without live services; this is acceptable
-  });
+  await page.getByLabel('Message', { exact: true }).fill('What is the revenue?');
+  await expect(send).toBeEnabled();
 });
 
-test('response includes text content after stream completes', async ({ page }: { page: Page }) => {
-  // This test is skipped in CI when BACKEND_URL is not set to avoid flakiness
-  test.skip(
-    !process.env.BACKEND_URL && process.env.CI === 'true',
-    'Skipping live chat test in CI without backend'
-  );
-
+test('an empty library offers a clear starting point', async ({ page }) => {
+  await mockLibrary(page, []);
   await page.goto('/');
 
-  const textarea = page.locator('textarea').first();
-  await textarea.fill('What is this document about?');
+  await expect(page.getByText('Add a PDF to get started')).toBeVisible();
+  await expect(page.getByTestId('upload-dropzone')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
+});
 
+test('Summarize runs with an empty text box', async ({ page }) => {
+  await mockLibrary(page);
+  await mockChat(page, 'The document describes a revenue increase.');
+  await page.goto('/');
+
+  await page.getByLabel('Select alpha.pdf').check();
+  await page.getByRole('button', { name: 'Summarize', exact: true }).click();
+  await page.getByRole('button', { name: 'Send message' }).click();
+
+  await expect(page.getByTestId('chat-response')).toContainText('revenue increase');
+});
+
+test('answers render inline sources with real page numbers', async ({ page }) => {
+  await mockLibrary(page);
+  await mockChat(page, [
+    'The revenue was $4.2M.',
+    '\n\n__CITATIONS_JSON__\n',
+    JSON.stringify([{
+      id: 'chunk-1', filename: 'alpha.pdf', text: 'Revenue reached $4.2M', page_number: 2,
+    }]),
+  ].join(''));
+  await page.goto('/');
+
+  await page.getByLabel('Select alpha.pdf').check();
+  await page.getByLabel('Message', { exact: true }).fill('What was the revenue?');
   await page.keyboard.press('Enter');
 
-  // Wait for response text to appear (up to 30s for slow LLM responses)
-  const response = page.locator('[data-testid="chat-response"]').first();
-  await expect(response).toBeVisible({ timeout: 30000 });
-  const text = await response.textContent();
-  expect(text?.trim().length).toBeGreaterThan(10);
+  await expect(page.getByTestId('chat-response')).toContainText('$4.2M');
+  await page.getByText('[1] alpha.pdf · p.2').click();
+  await expect(page.getByText('Revenue reached $4.2M')).toBeVisible();
 });
 
-
-// ---------------------------------------------------------------------------
-// Document manager panel
-// ---------------------------------------------------------------------------
-
-test('document library section is visible', async ({ page }: { page: Page }) => {
+test('backend failures appear as errors and can be retried', async ({ page }) => {
+  await mockLibrary(page);
+  let attempts = 0;
+  await page.route('**/api/chat', (route) => {
+    attempts += 1;
+    return route.fulfill({
+      status: attempts === 1 ? 422 : 200,
+      headers: { 'content-type': attempts === 1 ? 'application/json' : 'text/plain' },
+      body: attempts === 1
+        ? JSON.stringify({ detail: 'Query cannot be empty.' })
+        : 'Retried answer.',
+    });
+  });
   await page.goto('/');
-  await expect(page.getByText(/document library/i)).toBeVisible();
+
+  await page.getByLabel('Select alpha.pdf').check();
+  await page.getByLabel('Message', { exact: true }).fill('Question');
+  await page.getByRole('button', { name: 'Send message' }).click();
+
+  await expect(page.getByTestId('chat-error')).toContainText('Query cannot be empty.');
+  await page.getByRole('button', { name: /Retry/ }).click();
+  await expect(page.getByTestId('chat-response')).toContainText('Retried answer.');
 });
 
-test('document library shows empty state or list', async ({ page }: { page: Page }) => {
+test('the conversation can be cleared', async ({ page }) => {
+  await mockLibrary(page);
+  await mockChat(page, 'An answer.');
   await page.goto('/');
-  // Wait for API call to settle
-  await page.waitForTimeout(1000);
-  // Either shows "No documents yet" or renders a list item
-  const emptyState = page.getByText(/no documents yet/i);
-  const listItem = page.locator('ul li').first();
-  const hasEmpty = await emptyState.isVisible().catch(() => false);
-  const hasList = await listItem.isVisible().catch(() => false);
-  expect(hasEmpty || hasList).toBe(true);
+
+  await page.getByLabel('Select alpha.pdf').check();
+  await page.getByLabel('Message', { exact: true }).fill('Question');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByTestId('chat-response')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Clear conversation' }).click();
+  await expect(page.getByTestId('chat-response')).toHaveCount(0);
 });
