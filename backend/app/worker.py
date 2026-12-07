@@ -93,10 +93,18 @@ def process_document(self, doc_id: str):
                 db.commit()
                 publish_status(doc_id, "chunking", 50)
 
-                # 4. Call semantic_chunk
-                full_text = "\n".join([p["content"] for p in pages])
-                chunk_texts = semantic_chunk(full_text)
-                logger.info(f"Created {len(chunk_texts)} chunks")
+                # 4. Chunk each page separately so every chunk keeps its page
+                # number. Joining pages first (the old behaviour) lost provenance
+                # and made every citation report page 1.
+                page_chunks = []
+                for page in pages:
+                    page_content = page["content"]
+                    if not page_content.strip():
+                        continue
+                    for chunk in semantic_chunk(page_content):
+                        page_chunks.append((chunk, page["page_number"]))
+                chunk_texts = [text for text, _ in page_chunks]
+                logger.info(f"Created {len(chunk_texts)} chunks across {len(pages)} pages")
                 publish_status(doc_id, "chunking", 70)
 
                 # 5. Generate Embeddings
@@ -115,8 +123,13 @@ def process_document(self, doc_id: str):
                 # Save chunks to DB
                 logger.info(f"Step 4: Saving chunks to database for document {doc_id}")
                 db_chunks = [
-                    Chunk(document_id=doc.id, content=text, embedding=embedding)
-                    for text, embedding in zip(chunk_texts, embeddings)
+                    Chunk(
+                        document_id=doc.id,
+                        content=text,
+                        embedding=embedding,
+                        page_number=page_number,
+                    )
+                    for (text, page_number), embedding in zip(page_chunks, embeddings)
                 ]
                 db.add_all(db_chunks)
                 

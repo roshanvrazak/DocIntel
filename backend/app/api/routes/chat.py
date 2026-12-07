@@ -28,6 +28,9 @@ _INJECTION_PATTERNS = re.compile(
 )
 
 CITATION_SENTINEL = "\n\n__CITATIONS_JSON__\n"
+# Emitted instead of an answer when the pipeline raises, so the UI can render a
+# real error state rather than presenting the failure text as a normal answer.
+ERROR_SENTINEL = "\n__DOCINTEL_ERROR__\n"
 
 
 class ChatRequest(BaseModel):
@@ -103,7 +106,7 @@ async def chat_endpoint(request: Request, body: ChatRequest):
                         "doc_id": c.get("document_id"),
                         "filename": c.get("filename", "Unknown"),
                         "text": c.get("content", "")[:400],
-                        "page_number": c.get("page_number", 1),
+                        "page_number": c.get("page_number"),
                         "relevance_score": round(float(c.get("score", 0)), 3),
                     }
                     for i, c in enumerate(raw_chunks[:5])
@@ -112,6 +115,8 @@ async def chat_endpoint(request: Request, body: ChatRequest):
 
         except Exception:
             logger.error("Unhandled error in chat_endpoint", exc_info=True)
-            yield "An internal error occurred while processing your request."
+            yield ERROR_SENTINEL + json.dumps(
+                {"message": "The agent failed while processing this request."}
+            )
 
     return StreamingResponse(generate_response(), media_type="text/plain")

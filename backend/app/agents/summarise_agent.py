@@ -58,6 +58,7 @@ async def summarise_node(state: DocIntelState) -> DocIntelState:
                     "content": chunk.content,
                     "document_id": str(chunk.document_id),
                     "filename": doc_metas.get(chunk.document_id, type("_", (), {"filename": str(chunk.document_id)})()).filename,
+                    "page_number": chunk.page_number,
                 })
 
         if intent == "summarise_each":
