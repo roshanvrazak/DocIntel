@@ -1,163 +1,147 @@
-import { useState } from 'react';
-import { FileText, Cpu, Search, LayoutDashboard, Database, BarChart3, Settings } from 'lucide-react';
-import { UploadZone } from './components/UploadZone';
-import { ActionPanel, ActionType } from './components/ActionPanel';
-import { ChatInterface } from './components/ChatInterface';
-import { TraceViewer } from './components/TraceViewer';
-import { DocumentManager } from './components/DocumentManager';
-import { UploadingFile } from './types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { DragEvent } from 'react';
+import { FileText, Menu } from 'lucide-react';
+import { ChatPanel } from './components/ChatPanel';
+import { DocumentRail } from './components/DocumentRail';
+import { useChat } from './hooks/useChat';
+import { useDocuments } from './hooks/useDocuments';
+import { useHealth } from './hooks/useHealth';
+import { modeById } from './lib/modes';
+import type { Mode } from './types';
 
-function App() {
-  const [files, setFiles] = useState<UploadingFile[]>([]);
-  const [selectedAction, setSelectedAction] = useState<ActionType>('summarize');
-  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+export default function App() {
+  const library = useDocuments();
+  const { upload: uploadDocuments } = library;
+  const health = useHealth();
+  const chat = useChat();
+  const [mode, setMode] = useState<Mode>('qa');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [dragDepth, setDragDepth] = useState(0);
+  const autoSelect = useRef(new Set<string>());
+
+  // A document is selectable only while it is ready and present in the library.
+  // Newly uploaded documents are checked as soon as ingestion finishes.
+  useEffect(() => {
+    const ready = new Set(
+      library.docs.filter((doc) => doc.status === 'ready' && !doc.localId).map((doc) => doc.id),
+    );
+    setSelectedIds((previous) => {
+      const kept = previous.filter((id) => ready.has(id));
+      const added = [...autoSelect.current].filter((id) => ready.has(id) && !kept.includes(id));
+      added.forEach((id) => autoSelect.current.delete(id));
+      if (kept.length === previous.length && !added.length) return previous;
+      return [...kept, ...added];
+    });
+  }, [library.docs]);
+
+  const handleUpload = useCallback(async (files: File[]) => {
+    const ids = await uploadDocuments(files);
+    ids.forEach((id) => autoSelect.current.add(id));
+  }, [uploadDocuments]);
+
+  const selectedDocs = library.docs.filter((doc) => selectedIds.includes(doc.id));
+
+  const runSuggestion = (suggested: Mode) => {
+    const prompt = modeById(suggested).defaultPrompt;
+    if (!prompt) return;
+    setMode(suggested);
+    chat.send({ query: prompt, action: suggested, doc_ids: selectedIds });
+  };
+
+  const dragEvent = (event: DragEvent) =>
+    event.dataTransfer.types.includes('Files');
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex">
-      {/* Sidebar */}
-      <aside className="w-20 lg:w-64 bg-white border-r border-slate-200 flex flex-col transition-all duration-300">
-        <div className="p-6 flex items-center space-x-3">
-          <div className="p-2.5 bg-blue-600 rounded-xl shadow-lg shadow-blue-500/20 text-white shrink-0">
-            <FileText size={22} />
-          </div>
-          <h1 className="text-xl font-black text-slate-900 tracking-tighter hidden lg:block">DocIntel</h1>
-        </div>
+    <div
+      className="flex h-screen overflow-hidden bg-slate-50 text-slate-900"
+      onDragEnter={(event) => { if (dragEvent(event)) { event.preventDefault(); setDragDepth((depth) => depth + 1); } }}
+      onDragOver={(event) => { if (dragEvent(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }}
+      onDragLeave={() => setDragDepth((depth) => Math.max(0, depth - 1))}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragDepth(0);
+        const files = Array.from(event.dataTransfer.files).filter((file) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
+        if (files.length) void handleUpload(files);
+      }}
+    >
+      {drawerOpen && (
+        <button
+          type="button"
+          aria-label="Close document library"
+          onClick={() => setDrawerOpen(false)}
+          className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden"
+        />
+      )}
 
-        <nav className="flex-1 px-4 mt-6 space-y-2">
-           {[
-             { icon: <LayoutDashboard size={20} />, label: 'Dashboard', active: true },
-             { icon: <Database size={20} />, label: 'Documents', active: false },
-             { icon: <BarChart3 size={20} />, label: 'Analytics', active: false },
-             { icon: <Settings size={20} />, label: 'Settings', active: false },
-           ].map((item, i) => (
-             <a
-               key={i}
-               href="#"
-               className={`flex items-center space-x-3 p-3 rounded-xl transition-all ${
-                 item.active 
-                   ? 'bg-blue-50 text-blue-600 font-bold' 
-                   : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50 font-medium'
-               }`}
-             >
-               <span className="shrink-0">{item.icon}</span>
-               <span className="hidden lg:block text-sm">{item.label}</span>
-             </a>
-           ))}
-        </nav>
-
-        <div className="p-6 mt-auto">
-           <div className="bg-slate-900 rounded-2xl p-4 text-white hidden lg:block overflow-hidden relative">
-              <div className="absolute top-0 right-0 p-4 opacity-10">
-                 <Cpu size={64} />
-              </div>
-              <h4 className="text-xs font-bold text-blue-400 uppercase tracking-widest mb-1">Pro Plan</h4>
-              <p className="text-[11px] text-slate-400 mb-3">Unlimited agentic analysis and vector storage.</p>
-              <button className="w-full bg-blue-600 py-2 rounded-lg text-xs font-bold hover:bg-blue-500 transition-colors">
-                Upgrade
-              </button>
-           </div>
-        </div>
+      <aside className={`fixed inset-y-0 left-0 z-40 w-[88vw] max-w-[380px] transform border-r border-slate-200 bg-white shadow-xl transition-transform lg:static lg:z-auto lg:w-[360px] lg:translate-x-0 lg:shadow-none ${
+        drawerOpen ? 'translate-x-0' : '-translate-x-full'
+      }`}>
+        <DocumentRail
+          docs={library.docs}
+          total={library.total}
+          selectedIds={selectedIds}
+          loading={library.loading}
+          error={library.error}
+          health={health}
+          onToggle={(id) => setSelectedIds((previous) => (
+            previous.includes(id) ? previous.filter((value) => value !== id) : [...previous, id]
+          ))}
+          onSelectAll={() => setSelectedIds(
+            library.docs.filter((doc) => doc.status === 'ready' && !doc.localId).map((doc) => doc.id),
+          )}
+          onClear={() => setSelectedIds([])}
+          onUpload={(files) => void handleUpload(files)}
+          onRemove={library.remove}
+          onReprocess={library.reprocess}
+          onLoadMore={library.loadMore}
+          onClose={() => setDrawerOpen(false)}
+        />
       </aside>
 
-      <div className="flex-1 flex flex-col">
-        {/* Header */}
-        <header className="h-20 bg-white/80 backdrop-blur-md border-b border-slate-200 sticky top-0 z-10 px-8 flex items-center justify-between">
-          <div className="flex items-center space-x-2 text-sm text-slate-400 font-medium">
-             <span>Workspace</span>
-             <span>/</span>
-             <span className="text-slate-900 font-bold uppercase tracking-widest text-[11px]">Research Analysis</span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open document library"
+            className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
+          >
+            <Menu size={20} />
+          </button>
+          <div className="flex items-center gap-2">
+            <FileText size={18} className="text-brand-600" />
+            <span className="font-bold">DocIntel</span>
           </div>
-          
-          <div className="flex items-center space-x-6">
-             <div className="relative hidden md:block">
-               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-               <input 
-                 type="text" 
-                 placeholder="Search documents..." 
-                 className="pl-10 pr-4 py-2 bg-slate-100 border-transparent focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl text-xs font-bold transition-all w-64"
-               />
-             </div>
-             <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-black text-xs shadow-lg shadow-blue-500/20 border border-white/20">
-               RV
-             </div>
-          </div>
-        </header>
+          <span className="ml-auto text-xs text-slate-500">{selectedIds.length} selected</span>
+        </div>
 
-        {/* Main Content */}
-        <main className="flex-1 overflow-y-auto bg-[#F8FAFC]">
-          <div className="max-w-7xl mx-auto px-8 py-10">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-              {/* Left Column: Upload & Actions */}
-              <div className="lg:col-span-5 space-y-10">
-                <section className="space-y-6">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-2xl font-black text-slate-900 tracking-tight">Ingestion</h2>
-                      <p className="text-sm text-slate-500 font-medium">Upload research PDFs for agentic processing.</p>
-                    </div>
-                    <div className="bg-white px-3 py-1 rounded-full border border-slate-200 shadow-sm">
-                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                         {files.length} Files
-                       </span>
-                    </div>
-                  </div>
-                  <UploadZone files={files} setFiles={setFiles} />
-                </section>
-
-                <section className="space-y-6">
-                  <div>
-                    <h2 className="text-2xl font-black text-slate-900 tracking-tight">Agent Actions</h2>
-                    <p className="text-sm text-slate-500 font-medium">Configure analysis parameters.</p>
-                  </div>
-                  <ActionPanel 
-                    documents={files}
-                    selectedAction={selectedAction}
-                    onActionChange={setSelectedAction}
-                    selectedDocIds={selectedDocIds}
-                    onDocSelectionChange={setSelectedDocIds}
-                  />
-                </section>
-
-                <section className="space-y-6">
-                  <div>
-                    <h2 className="text-2xl font-black text-slate-900 tracking-tight">Documents</h2>
-                    <p className="text-sm text-slate-500 font-medium">Manage processed document library.</p>
-                  </div>
-                  <DocumentManager onDocumentsChange={() => {}} />
-                </section>
-
-                <section className="space-y-6">
-                  <div>
-                    <h2 className="text-2xl font-black text-slate-900 tracking-tight">Observability</h2>
-                    <p className="text-sm text-slate-500 font-medium">Trace system execution and performance.</p>
-                  </div>
-                  <TraceViewer />
-                </section>
-              </div>
-
-              {/* Right Column: Chat Interface */}
-              <div className="lg:col-span-7 space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-2xl font-black text-slate-900 tracking-tight">Intelligence</h2>
-                    <p className="text-sm text-slate-500 font-medium">Real-time multi-agent conversation.</p>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <span className="flex h-2 w-2 rounded-full bg-green-500 animate-pulse" />
-                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">System Active</span>
-                  </div>
-                </div>
-                <ChatInterface 
-                  selectedAction={selectedAction}
-                  selectedDocIds={selectedDocIds}
-                />
-              </div>
-            </div>
+        <main className="min-h-0 flex-1 lg:p-5">
+          <div className="h-full overflow-hidden lg:rounded-2xl lg:border lg:border-slate-200 lg:shadow-sm">
+            <ChatPanel
+              mode={mode}
+              onModeChange={setMode}
+              selectedDocs={selectedDocs}
+              messages={chat.messages}
+              isGenerating={chat.isGenerating}
+              error={chat.error}
+              hasDocuments={library.docs.length > 0}
+              onSend={(payload) => void chat.send(payload)}
+              onStop={chat.stop}
+              onRetry={chat.retry}
+              onClear={chat.clear}
+              onOpenLibrary={() => setDrawerOpen(true)}
+              onSuggestion={runSuggestion}
+            />
           </div>
         </main>
       </div>
+
+      {dragDepth > 0 && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center border-4 border-dashed border-brand-400 bg-brand-50/80">
+          <p className="text-lg font-bold text-brand-700">Drop PDFs to add them to the library</p>
+        </div>
+      )}
     </div>
   );
 }
-
-export default App;
