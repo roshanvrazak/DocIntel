@@ -218,7 +218,9 @@ export function ChatPanel({
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>
                       {/* Normalise common model artefacts without enabling raw HTML. */}
                       {message.content
-                        .replace(/【(\d+)】/g, '[$1]')
+                        // 【n】 and 【n†L1-L4】 both mean "source n"; show [n].
+                        .replace(/【(\d+)(?:[†:][^】]*)?】/g, '[$1]')
+                        .replace(/\[(\d+)[†:][^\]]*\]/g, '[$1]')
                         .replace(/<br\s*\/?>/gi, ' ')}
                     </ReactMarkdown>
                   </div>

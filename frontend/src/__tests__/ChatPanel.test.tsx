@@ -81,6 +81,19 @@ describe('ChatPanel', () => {
     expect(screen.getByText('Revenue was $4.2M')).toBeInTheDocument();
   });
 
+  it('normalises model citation markers to source numbers', () => {
+    renderChat({
+      messages: [{
+        id: 'b', role: 'assistant',
+        content: 'The fee is EUR 48,000 【1†L1-L3】 and 【2】 confirms it.',
+      }],
+    });
+    const text = screen.getByTestId('chat-response').textContent ?? '';
+    expect(text).toContain('[1]');
+    expect(text).toContain('[2]');
+    expect(text).not.toContain('【');
+  });
+
   it('shows real errors with a retry action and a stop button while generating', async () => {
     const user = userEvent.setup();
     const props = renderChat({ error: 'Query contains disallowed content.', isGenerating: true });
