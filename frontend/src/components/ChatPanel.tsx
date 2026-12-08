@@ -31,7 +31,6 @@ function Sources({ sources }: { sources: NonNullable<Message['sources']> }) {
             <summary className="cursor-pointer text-xs font-semibold text-brand-700">
               [{index + 1}] {source.filename}
               {source.page_number ? ` · p.${source.page_number}` : ''}
-              {source.relevance_score ? ` · ${Math.round(source.relevance_score * 100)}% match` : ''}
             </summary>
             <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-slate-600">{source.text}</p>
           </details>
@@ -216,7 +215,10 @@ export function ChatPanel({
               }`}>
                 {message.content ? (
                   <div className="prose prose-sm max-w-none prose-slate" data-testid={message.role === 'assistant' ? 'chat-response' : undefined}>
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {/* Models often emit 【n】 markers; render them as [n]. */}
+                      {message.content.replace(/【(\d+)】/g, '[$1]')}
+                    </ReactMarkdown>
                   </div>
                 ) : message.role === 'assistant' && !isGenerating ? (
                   <p className="text-slate-400">No answer was returned.</p>
