@@ -1,6 +1,5 @@
 import asyncio
 import uuid
-import json
 import logging
 from typing import List, Dict, Any, Optional
 from sqlalchemy import select, func
@@ -52,75 +51,22 @@ class HybridRetriever:
         top_n: int = 5
     ) -> List[Dict[str, Any]]:
         """
-        Use Gemini 1.5 Flash (via LiteLLM) to score and re-rank the top candidates.
+        Trim the fused candidate list using Reciprocal Rank Fusion scores.
+
+        This used to ask an LLM to score every candidate, which doubled the
+        latency, burned a large share of the provider's token budget, and
+        failed outright when the model did not return valid JSON. RRF already
+        orders the candidates; a second model pass adds cost without adding a
+        reliable signal, so the fusion score is the final ranking.
         """
         if not results:
             return []
 
-        try:
-            # Re-rank top 10 candidates (reduced from 20 to save tokens)
-            candidates = results[:10]
+        for res in results:
+            res["rerank_score"] = float(res.get("rrf_score", res.get("score", 0.0)))
 
-            chunks_to_rank = []
-            for i, res in enumerate(candidates):
-                chunks_to_rank.append({
-                    "id": str(res["chunk"].id),
-                    "content": res["chunk"].content[:500]  # Truncate to 500 chars
-                })
-
-            prompt = f"Score each chunk's relevance (0-10) to the query.\nQuery: {query_text}\nChunks:\n{json.dumps(chunks_to_rank)}\nReturn JSON: [{{\"id\": \"...\", \"score\": N}}]"
-
-            response = await asyncio.to_thread(
-                litellm.completion,
-                model="gemini/gemini-1.5-flash",  # Downgraded from Pro — scoring doesn't need Pro
-                messages=[{"role": "user", "content": prompt}],
-                api_base=LITELLM_PROXY_URL,
-                api_key=LITELLM_API_KEY,
-                timeout=30,
-                max_tokens=500,
-                response_format={"type": "json_object"}
-            )
-            
-            content = response.choices[0].message.content
-            # Some LLMs might wrap JSON in backticks
-            if "```json" in content:
-                content = content.split("```json")[1].split("```")[0].strip()
-            elif "```" in content:
-                content = content.split("```")[1].split("```")[0].strip()
-            
-            scores_list = json.loads(content)
-            # If the LLM returns an object with a list inside, handle it
-            if isinstance(scores_list, dict):
-                for key in ["scores", "results", "chunks"]:
-                    if key in scores_list and isinstance(scores_list[key], list):
-                        scores_list = scores_list[key]
-                        break
-            
-            if not isinstance(scores_list, list):
-                logger.warning(f"Unexpected rerank output format: {content}")
-                return results[:top_n]
-
-            # Map scores back to results
-            scores_map: Dict[str, float] = {}
-            for item in scores_list:
-                if "id" not in item or "score" not in item:
-                    continue
-                try:
-                    scores_map[str(item["id"])] = float(item["score"])
-                except (ValueError, TypeError):
-                    logger.warning("Rerank: non-numeric score for chunk %s: %r", item.get("id"), item.get("score"))
-            
-            for res in candidates:
-                res["rerank_score"] = scores_map.get(str(res["chunk"].id), 0.0)
-            
-            # Sort by rerank score
-            reranked = sorted(candidates, key=lambda x: x.get("rerank_score", 0.0), reverse=True)
-            
-            return reranked[:top_n]
-
-        except Exception as e:
-            logger.error(f"Error during re-ranking: {str(e)}")
-            return results[:top_n]
+        reranked = sorted(results, key=lambda x: x["rerank_score"], reverse=True)
+        return reranked[:top_n]
 
     async def dense_search(self, query_embedding: List[float], top_k: int = 10, document_ids: Optional[List[uuid.UUID]] = None) -> List[Dict[str, Any]]:
         """

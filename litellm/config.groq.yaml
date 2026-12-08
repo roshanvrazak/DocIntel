@@ -8,11 +8,15 @@ model_list:
     litellm_params:
       model: groq/openai/gpt-oss-120b
       api_key: os.environ/GROQ_API_KEY
+      # gpt-oss spends tokens on hidden reasoning before answering; "low" keeps
+      # the demo responsive and inside the free tier's per-minute budget.
+      reasoning_effort: low
 
   - model_name: gemini/gemini-1.5-flash
     litellm_params:
       model: groq/openai/gpt-oss-20b
       api_key: os.environ/GROQ_API_KEY
+      reasoning_effort: low
 
   - model_name: nomic-embed-text
     litellm_params:

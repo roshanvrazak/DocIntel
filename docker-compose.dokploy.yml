@@ -119,6 +119,11 @@ services:
       PHOENIX_ENDPOINT: http://phoenix:4317
       UPLOAD_DIR: /backend/uploads
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # The demo runs on a free Groq tier (8k tokens/minute). Keep prompts lean
+      # and never re-run the whole agent just to improve a faithfulness score.
+      RETRIEVER_TOP_K: "4"
+      MAX_CONTEXT_CHARS: "12000"
+      VALIDATOR_MAX_RETRIES: "0"
     volumes:
       - uploads:/backend/uploads
     depends_on:

@@ -37,13 +37,17 @@ async def compare_node(state: DocIntelState) -> DocIntelState:
             doc_result = await session.execute(doc_stmt)
             doc_map = {doc.id: doc.filename for doc in doc_result.scalars().all()}
 
-        # Group retrieved chunks by document
+        # Group retrieved chunks by document, keeping the context balanced so
+        # one long document cannot crowd the other out of the comparison.
+        per_doc_limit = 3
         doc_chunks: dict = {}
         retrieved_chunks = []
         for res in results:
             chunk = res["chunk"]
             filename = doc_map.get(chunk.document_id, str(chunk.document_id))
-            doc_chunks.setdefault(filename, []).append(chunk.content)
+            if len(doc_chunks.setdefault(filename, [])) >= per_doc_limit:
+                continue
+            doc_chunks[filename].append(chunk.content[:1200])
             retrieved_chunks.append({
                 "content": chunk.content,
                 "document_id": str(chunk.document_id),
@@ -59,8 +63,9 @@ async def compare_node(state: DocIntelState) -> DocIntelState:
         )
 
         system_prompt = (
-            "Compare the provided documents: identify key dimensions of comparison, "
-            "build a markdown comparison table, highlight contradictions, and synthesize differences."
+            "Compare the provided documents. Identify the key dimensions, build a "
+            "markdown comparison table, highlight contradictions, and synthesise the "
+            "differences. Be concise: stay under roughly 500 words and cite sources as [n]."
         )
 
         response = await litellm.acompletion(
@@ -72,7 +77,7 @@ async def compare_node(state: DocIntelState) -> DocIntelState:
             api_base=LITELLM_PROXY_URL,
             api_key=LITELLM_API_KEY,
             temperature=0.2,
-            max_tokens=3000,
+            max_tokens=1800,
         )
 
         comparison = response.choices[0].message.content

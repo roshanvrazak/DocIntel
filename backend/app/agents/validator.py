@@ -18,7 +18,7 @@ async def _score_with_llm(system_prompt: str, user_content: str) -> float:
         api_base=LITELLM_PROXY_URL,
         api_key=LITELLM_API_KEY,
         temperature=0.0,
-        max_tokens=512,
+        max_tokens=32,
     )
     score_text = response.choices[0].message.content.strip()
     match = re.search(r"(\d+(\.\d+)?)", score_text)
@@ -46,9 +46,12 @@ async def validator_node(state: DocIntelState) -> DocIntelState:
     if not draft_response:
         return {"faithfulness_score": 0.0, "answer_relevancy_score": 0.0, "retry_count": retry_count}
 
+    # Scoring needs a representative sample, not the whole prompt: keeping this
+    # short avoids another large token bill on rate-limited free-tier keys.
     context_text = "\n\n".join(
         [f"Chunk {i+1}:\n{chunk.get('content', '')}" for i, chunk in enumerate(retrieved_chunks)]
-    )
+    )[:3000]
+    draft_sample = draft_response[:4000]
 
     faithfulness_score = 0.0
     answer_relevancy_score = 0.0
@@ -56,7 +59,7 @@ async def validator_node(state: DocIntelState) -> DocIntelState:
     try:
         faithfulness_score = await _score_with_llm(
             system_prompt="Score the faithfulness of the response vs the context (0.0-1.0). Return ONLY a number.",
-            user_content=f"Context:\n{context_text}\n\nResponse:\n{draft_response}",
+            user_content=f"Context:\n{context_text}\n\nResponse:\n{draft_sample}",
         )
     except Exception as e:
         logger.error("Error scoring faithfulness: %s", str(e), exc_info=True)
@@ -65,7 +68,7 @@ async def validator_node(state: DocIntelState) -> DocIntelState:
     try:
         answer_relevancy_score = await _score_with_llm(
             system_prompt="Score how well the response answers the question (0.0-1.0). Return ONLY a number.",
-            user_content=f"Question: {query}\n\nResponse:\n{draft_response}",
+            user_content=f"Question: {query}\n\nResponse:\n{draft_sample[:3000]}",
         )
     except Exception as e:
         logger.error("Error scoring answer relevancy: %s", str(e), exc_info=True)

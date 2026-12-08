@@ -1,6 +1,5 @@
 import pytest
 import uuid
-import json
 from unittest.mock import AsyncMock, patch, MagicMock
 from backend.app.services.retriever import HybridRetriever
 from backend.app.models.document import Chunk
@@ -72,32 +71,35 @@ async def test_generate_multi_queries(mock_completion, retriever):
     assert "query variation 3" in queries
 
 @pytest.mark.anyio
-@patch("litellm.completion")
-async def test_rerank_results(mock_completion, retriever):
+async def test_rerank_results_uses_fusion_scores(retriever):
     id1, id2 = uuid.uuid4(), uuid.uuid4()
     chunk1 = Chunk(id=id1, content="relevant content")
     chunk2 = Chunk(id=id2, content="irrelevant content")
-    
+
     results = [
         {"chunk": chunk1, "rrf_score": 0.05},
-        {"chunk": chunk2, "rrf_score": 0.06} # Initially higher RRF score
+        {"chunk": chunk2, "rrf_score": 0.06},  # Higher RRF score
     ]
-    
-    # Mock LiteLLM re-ranking response
-    mock_completion.return_value = MagicMock(
-        choices=[MagicMock(message=MagicMock(content=json.dumps([
-            {"id": str(id1), "score": 9.5},
-            {"id": str(id2), "score": 2.0}
-        ])))]
-    )
-    
+
     reranked = await retriever.rerank_results("query", results, top_n=2)
-    
+
     assert len(reranked) == 2
-    assert reranked[0]["chunk"].id == id1 # Should be first now
-    assert reranked[0]["rerank_score"] == 9.5
-    assert reranked[1]["chunk"].id == id2
-    assert reranked[1]["rerank_score"] == 2.0
+    assert reranked[0]["chunk"].id == id2
+    assert reranked[0]["rerank_score"] == pytest.approx(0.06)
+    assert reranked[1]["chunk"].id == id1
+    assert reranked[1]["rerank_score"] == pytest.approx(0.05)
+
+
+@pytest.mark.anyio
+async def test_rerank_results_trims_to_top_n(retriever):
+    results = [
+        {"chunk": Chunk(id=uuid.uuid4(), content=f"chunk {i}"), "rrf_score": score}
+        for i, score in enumerate([0.01, 0.03, 0.02])
+    ]
+
+    reranked = await retriever.rerank_results("query", results, top_n=2)
+
+    assert [r["rerank_score"] for r in reranked] == pytest.approx([0.03, 0.02])
 
 @pytest.mark.anyio
 @patch("backend.app.services.retriever.generate_embeddings")
