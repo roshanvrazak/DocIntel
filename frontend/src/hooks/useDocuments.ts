@@ -46,7 +46,10 @@ export function useDocuments() {
   useEffect(() => { void load(1); }, [load]);
 
   const inFlight = useMemo(
-    () => docs.filter((doc) => doc.id && !isTerminal(doc.status)).map((doc) => doc.id).slice(0, 5),
+    () => docs
+      .filter((doc) => !doc.localId && doc.id && !isTerminal(doc.status))
+      .map((doc) => doc.id)
+      .slice(0, 5),
     [docs],
   );
   const updates: Record<string, ProgressUpdate> = useWebSocket(inFlight);

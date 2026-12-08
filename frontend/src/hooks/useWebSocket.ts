@@ -12,6 +12,21 @@ function defaultWebSocketBase(): string {
 const WS_BASE_URL = defaultWebSocketBase();
 
 /**
+ * Closing a socket that is still connecting makes browsers log
+ * "WebSocket is closed before the connection is established". Defer the close
+ * until the handshake finishes, or drop it silently if it never opens.
+ */
+function closeSocket(socket: WebSocket): void {
+  socket.onclose = null;
+  socket.onmessage = null;
+  if (socket.readyState === WebSocket.CONNECTING) {
+    socket.addEventListener('open', () => socket.close(), { once: true });
+    return;
+  }
+  socket.close();
+}
+
+/**
  * Live ingestion updates for the documents that are still in flight.
  * The caller keeps the list small (the backend allows 5 sockets per client).
  */
@@ -33,8 +48,7 @@ export function useWebSocket(docIds: string[]): Record<string, ProgressUpdate> {
 
     sockets.current.forEach((socket, id) => {
       if (!active.has(id)) {
-        socket.onclose = null;
-        socket.close();
+        closeSocket(socket);
         sockets.current.delete(id);
       }
     });
@@ -82,7 +96,7 @@ export function useWebSocket(docIds: string[]): Record<string, ProgressUpdate> {
       mounted.current = false;
       pendingTimers.forEach((timer) => window.clearTimeout(timer));
       pendingTimers.clear();
-      openSockets.forEach((socket) => { socket.onclose = null; socket.close(); });
+      openSockets.forEach(closeSocket);
       openSockets.clear();
     };
   }, []);
