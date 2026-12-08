@@ -1,7 +1,16 @@
 import axios from 'axios';
 import type { DocRecord, HealthResponse } from '../types';
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL;
+
+// Local dev talks to the API on :8000. A production build is served by nginx,
+// which reverse-proxies /api and /health to the backend on the same origin.
+export const API_BASE_URL =
+  configuredBaseUrl !== undefined && configuredBaseUrl !== null
+    ? configuredBaseUrl
+    : import.meta.env.DEV
+      ? 'http://localhost:8000'
+      : '';
 
 const http = axios.create({ baseURL: API_BASE_URL });
 
@@ -41,7 +50,10 @@ export function errorMessage(error: unknown, fallback = 'Something went wrong.')
       return detail.map((item) => (typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item))).join('; ');
     }
     if (error.response?.status === 429) return 'Too many requests. Please wait a moment and try again.';
-    if (!error.response) return `Cannot reach the backend at ${API_BASE_URL}.`;
+    if (!error.response) {
+      const target = API_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : 'the backend');
+      return `Cannot reach the backend at ${target}.`;
+    }
   }
   return error instanceof Error ? error.message : fallback;
 }

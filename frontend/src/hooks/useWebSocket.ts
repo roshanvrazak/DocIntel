@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProgressUpdate } from '../types';
 
-const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000/ws/progress';
+function defaultWebSocketBase(): string {
+  const configured = import.meta.env.VITE_WS_BASE_URL;
+  if (configured) return configured;
+  if (import.meta.env.DEV) return 'ws://localhost:8000/ws/progress';
+  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${window.location.host}/ws/progress`;
+}
+
+const WS_BASE_URL = defaultWebSocketBase();
 
 /**
  * Live ingestion updates for the documents that are still in flight.

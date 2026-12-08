@@ -19,7 +19,9 @@ COPY pyproject.toml /backend/
 RUN pip install --no-cache-dir /backend/
 
 COPY . /backend/
-RUN chown -R appuser:appuser /backend
+# Create the upload directory before a named volume is mounted over it, so the
+# volume inherits appuser ownership and the non-root process can write to it.
+RUN mkdir -p /backend/uploads && chown -R appuser:appuser /backend
 
 USER appuser
 

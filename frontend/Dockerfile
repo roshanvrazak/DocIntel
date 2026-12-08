@@ -2,8 +2,11 @@
 FROM node:20-slim AS build
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 COPY . .
+# Empty value hides the Phoenix link (e.g. when only the app is published).
+ARG VITE_PHOENIX_URL=http://localhost:6006
+ENV VITE_PHOENIX_URL=$VITE_PHOENIX_URL
 RUN npm run build
 
 # Production stage

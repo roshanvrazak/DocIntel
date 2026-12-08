@@ -5,7 +5,9 @@ import {
 import type { DocRecord, HealthResponse } from '../types';
 import { StatusBadge } from './StatusBadge';
 
-const PHOENIX_URL = import.meta.env.VITE_PHOENIX_URL || 'http://localhost:6006';
+// Empty string in a production build means Phoenix is not exposed publicly.
+const PHOENIX_URL =
+  import.meta.env.VITE_PHOENIX_URL ?? 'http://localhost:6006';
 
 interface DocumentRailProps {
   docs: DocRecord[];
@@ -258,9 +260,11 @@ export function DocumentRail({
           }`} />
           {!health ? 'Offline' : health.status === 'ok' ? 'System healthy' : 'Degraded'}
         </span>
-        <a href={PHOENIX_URL} target="_blank" rel="noreferrer" className="flex items-center gap-1 font-semibold text-slate-600 hover:text-brand-600">
-          Phoenix <ExternalLink size={12} />
-        </a>
+        {PHOENIX_URL && (
+          <a href={PHOENIX_URL} target="_blank" rel="noreferrer" className="flex items-center gap-1 font-semibold text-slate-600 hover:text-brand-600">
+            Phoenix <ExternalLink size={12} />
+          </a>
+        )}
       </div>
     </div>
   );
