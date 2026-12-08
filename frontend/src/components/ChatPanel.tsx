@@ -216,8 +216,10 @@ export function ChatPanel({
                 {message.content ? (
                   <div className="prose prose-sm max-w-none prose-slate" data-testid={message.role === 'assistant' ? 'chat-response' : undefined}>
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {/* Models often emit 【n】 markers; render them as [n]. */}
-                      {message.content.replace(/【(\d+)】/g, '[$1]')}
+                      {/* Normalise common model artefacts without enabling raw HTML. */}
+                      {message.content
+                        .replace(/【(\d+)】/g, '[$1]')
+                        .replace(/<br\s*\/?>/gi, ' ')}
                     </ReactMarkdown>
                   </div>
                 ) : message.role === 'assistant' && !isGenerating ? (
