@@ -3,7 +3,7 @@ from .state import DocIntelState
 from backend.app.services.retriever import HybridRetriever
 from backend.app.models.document import Document
 from backend.app.db.session import async_session
-from backend.app.config import LITELLM_PROXY_URL, RETRIEVER_TOP_K
+from backend.app.config import LITELLM_API_KEY, LITELLM_PROXY_URL, RETRIEVER_TOP_K
 from sqlalchemy import select
 import litellm
 
@@ -70,7 +70,7 @@ async def compare_node(state: DocIntelState) -> DocIntelState:
                 {"role": "user", "content": f"Query: {query}\n\nDocuments:\n{combined_docs}"},
             ],
             api_base=LITELLM_PROXY_URL,
-            api_key="sk-dummy",
+            api_key=LITELLM_API_KEY,
             temperature=0.2,
             max_tokens=3000,
         )
