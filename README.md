@@ -2,6 +2,14 @@
 
 Production-grade agentic RAG platform for multi-document intelligence. Upload PDFs, run them through a parse → chunk → embed → index pipeline, then query them conversationally with citations via a LangGraph-orchestrated agent system.
 
+## Hosted demo analytics
+
+The hosted demo at `rag.roshanvrazak.co.uk` uses self-hosted Umami for page
+visits under the **DocIntel** website in the Homelab team. The tracker is restricted
+to that hostname and excludes URL queries and fragments. It does not track
+document contents, filenames, chat messages, or form inputs. Session replay is
+disabled. Local development does not send analytics.
+
 ## Features
 
 - **Multi-document upload** — drag-and-drop up to 20 PDFs with real-time processing progress
